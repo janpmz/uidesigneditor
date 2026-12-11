@@ -72,9 +72,16 @@ async function readProjectLayout(id){
   }catch{}
   return inlineProjectVideos(layout);
 }
+function removableProjects(){
+  const hasLanding=localProjects.some(project=>project.id==='landing');
+  if(hasLanding)return localProjects.filter(project=>project.id!=='landing');
+  return localProjects.length>1?localProjects.slice():[];
+}
 function renderProjects(){
   const list=document.querySelector('#editor-pages .project-page-list');
   $('project-new').disabled=projectSwitchBusy||Boolean(imageEditSession);
+  const removeAll=$('project-remove-all');
+  if(removeAll){removeAll.hidden=!removableProjects().length;removeAll.disabled=projectSwitchBusy||Boolean(imageEditSession);}
   for(const row of list.querySelectorAll('[data-project-row]'))if(!localProjects.some(project=>project.id===row.dataset.projectRow))row.remove();
   for(const project of localProjects){
     let button=[...list.querySelectorAll('[data-project]')].find(button=>button.dataset.project===project.id);
@@ -166,11 +173,11 @@ async function switchProject(id){
 const projectPageIcon='<svg viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M9.5 1.5H3a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6L9.5 1.5Z"/><path d="M9 1.5V6h5M5 10h6M5 13h4"/></svg>';
 const projectDeleteIcon='<svg viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M2 4.5h12M6 4.5v-2h4v2M3.5 4.5l.7 11h7.6l.7-11M6.5 7v6M9.5 7v6"/></svg>';
 const projectDeleteDialog=$('project-delete-dialog');
-function confirmProjectDeletion(project){
+function confirmDialog({title,help,finalTitle,finalHelp,finalLabel}){
   const cancel=$('project-delete-cancel'),confirm=$('project-delete-confirm');
   let finalStep=false,committing=false;
-  $('project-delete-title').textContent='Delete “'+project.name+'”?';
-  $('project-delete-help').textContent=onlineSpaceId?'This will delete the project from this Space for everyone with its link. You can’t undo this.':'This will delete the project and its saved work from this browser. You can’t undo this.';
+  $('project-delete-title').textContent=title;
+  $('project-delete-help').textContent=help;
   confirm.textContent='Continue';confirm.classList.remove('danger');cancel.disabled=confirm.disabled=false;
   return new Promise(resolve=>{
     projectDeleteDialog.addEventListener('close',()=>resolve(false),{once:true});
@@ -180,22 +187,90 @@ function confirmProjectDeletion(project){
       if(committing||event?.detail>1)return;
       if(finalStep){committing=true;cancel.disabled=confirm.disabled=true;resolve(true);return;}
       finalStep=true;
-      $('project-delete-title').textContent='Delete “'+project.name+'” for good?';
-      $('project-delete-help').textContent='The project, its pictures and all undo steps will be lost. It won’t come back when you reload.';
-      confirm.textContent='Delete for good';confirm.classList.add('danger');cancel.focus();
+      $('project-delete-title').textContent=finalTitle;
+      $('project-delete-help').textContent=finalHelp;
+      confirm.textContent=finalLabel;confirm.classList.add('danger');cancel.focus();
     };
     projectDeleteDialog.showModal();cancel.focus();
   });
 }
+function confirmProjectDeletion(project){
+  return confirmDialog({
+    title:'Delete “'+project.name+'”?',
+    help:onlineSpaceId?'This will delete the project from this Space for everyone with its link. You can’t undo this.':'This will delete the project and its saved work from this browser. You can’t undo this.',
+    finalTitle:'Delete “'+project.name+'” for good?',
+    finalHelp:'The project, its pictures and all undo steps will be lost. It won’t come back when you reload.',
+    finalLabel:'Delete for good',
+  });
+}
+function confirmRemoveAllProjects(targets,kept){
+  const count=targets.length,noun=count===1?'project':'projects';
+  const keepNote=kept?' and keep “'+kept.name+'”':'';
+  return confirmDialog({
+    title:'Remove '+count+' '+noun+'?',
+    help:onlineSpaceId?'This will delete '+count+' '+noun+keepNote+' from this Space for everyone with its link. You can’t undo this.':'This will delete '+count+' '+noun+keepNote+' and their saved work from this browser. You can’t undo this.',
+    finalTitle:'Remove '+count+' '+noun+' for good?',
+    finalHelp:'All removed projects, their pictures and undo steps will be lost. They won’t come back when you reload.',
+    finalLabel:'Remove all',
+  });
+}
 document.addEventListener('keydown',event=>{if(projectDeleteDialog.open)event.stopImmediatePropagation();},true);
 for(const type of ['drop','paste'])document.addEventListener(type,event=>{if(projectDeleteDialog.open){event.preventDefault();event.stopImmediatePropagation();}},true);
-async function removeProjectData(id,saved){
-  const db=await openPictureDatabase().catch(()=>null),key=projectStorage(id),listKey=projectListKey;
-  if(db)await usePictureStore('readwrite',store=>{store.delete(key);store.put(saved,listKey);});
+async function removeProjectsData(ids,saved){
+  const db=await openPictureDatabase().catch(()=>null),keys=ids.map(projectStorage),listKey=projectListKey;
+  if(db)await usePictureStore('readwrite',store=>{for(const key of keys)store.delete(key);store.put(saved,listKey);});
   try{
-    localStorage.setItem(projectListKey,JSON.stringify(saved));localStorage.removeItem(projectStorage(id));localStorage.setItem(activeProjectKey,saved.active);
+    localStorage.setItem(projectListKey,JSON.stringify(saved));
+    for(const key of keys)localStorage.removeItem(key);
+    localStorage.setItem(activeProjectKey,saved.active);
   }catch(error){if(!db)throw error;}
 }
+function removeProjectData(id,saved){return removeProjectsData([id],saved);}
+async function removeAllProjects(){
+  if(projectSwitchBusy||!removableProjects().length)return;
+  if(imageEditSession){notify('Choose Done or Cancel before deleting projects.');return;}
+  if(canvasViewBusy()||canvasPan||canvasPinch||drag||pictureChoice.open||pictureDropBusy)return;
+  let removed=false,dialogShown=false;
+  projectSwitchBusy=true;renderProjects();
+  try{
+    await projectsReady;
+    await spaceClient?.ready;
+    const targets=removableProjects();
+    if(!targets.length||imageEditSession||canvasViewBusy()||canvasPan||canvasPinch||drag||pictureChoice.open||pictureDropBusy)return;
+    const kept=localProjects.find(project=>project.id==='landing')||null;
+    dialogShown=true;if(!await confirmRemoveAllProjects(targets,kept))return;
+    const removedIds=[];let failed=null;
+    for(const project of targets){
+      try{
+        if(spaceClient)await spaceClient.remove(project.id);
+        removedIds.push(project.id);
+      }catch(error){failed=error;break;}
+    }
+    if(removedIds.length){
+      const removedSet=new Set(removedIds);
+      const remaining=localProjects.filter(project=>!removedSet.has(project.id));
+      if(!remaining.length)remaining.push(blankProject());
+      const activeRemoved=removedSet.has(activeProject);
+      const nextId=activeRemoved?(remaining.find(project=>project.id==='landing')||remaining[0]).id:activeProject;
+      const session=projectSessions.get(nextId),nextLayout=activeRemoved?(session?.state||remaining.find(project=>project.id===nextId).layout||await readProjectLayout(nextId)):null;
+      await removeProjectsData(removedIds,projectListData(remaining,nextId,new Set([...deletedProjects,...removedIds])));
+      for(const id of removedIds){deletedProjects.add(id);projectSessions.delete(id);}
+      localProjects.splice(0,localProjects.length,...remaining);
+      if(activeRemoved)openProject(nextId,nextLayout,session);
+      else saveProjectList();
+      removed=true;
+    }
+    if(failed)throw failed;
+    notify('Removed '+removedIds.length+(removedIds.length===1?' project.':' projects.'));
+  }catch{notify('Could not remove all projects. Please try again.');}
+  finally{
+    if(projectDeleteDialog.open)projectDeleteDialog.close();
+    projectSwitchBusy=false;renderProjects();
+    if(removed)document.querySelector('[data-project="'+activeProject+'"]')?.focus({preventScroll:true});
+    else if(dialogShown)$('project-remove-all')?.focus({preventScroll:true});
+  }
+}
+if($('project-remove-all'))$('project-remove-all').onclick=removeAllProjects;
 async function deleteProject(id){
   if(projectSwitchBusy||!localProjects.some(project=>project.id===id))return;
   if(imageEditSession){notify('Choose Done or Cancel before deleting a project.');return;}

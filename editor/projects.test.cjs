@@ -951,3 +951,84 @@ test('saved HTML files stay local even when the browser remembers a Space',async
   assert.equal(h.get('space-status').textContent,'Local projects');
   assert.equal(h.get('project-share').hidden,true);
 });
+
+test('remove all keeps only the landing page default, clears storage, and hides the link afterward', async () => {
+  const starter = () => ({
+    version: 1,
+    active: 'landing',
+    projects: [
+      { id: 'landing', name: 'Landing', layout: layout('Landing') },
+      { id: 'player', name: 'Player', layout: layout('Player') },
+      { id: 'library', name: 'Library', layout: layout('Library') },
+    ],
+  });
+  const stored = new Map(), database = new Map();
+  const h = harness({ data: starter(), stored, database }); await h.ready;
+  assert.equal(h.get('project-remove-all').hidden, false);
+  await h.run('createBlankProject()');
+  const createdId = h.run('activeProject');
+  assert.equal(h.json('localProjects.map(p=>p.id)').length, 4);
+
+  // Cancel keeps all projects untouched.
+  const cancelled = h.get('project-remove-all').onclick();
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(h.get('project-delete-dialog').open, true);
+  assert.match(h.get('project-delete-title').textContent, /Remove 3 projects\?/);
+  assert.match(h.get('project-delete-help').textContent, /keep “Landing”/);
+  h.get('project-delete-cancel').onclick();
+  await cancelled;
+  assert.equal(h.json('localProjects.map(p=>p.id)').length, 4);
+
+  // Two-step confirm removes everything except landing and switches to landing.
+  const done = h.get('project-remove-all').onclick();
+  await Promise.resolve(); await Promise.resolve();
+  h.get('project-delete-confirm').onclick();
+  assert.equal(h.get('project-delete-confirm').textContent, 'Remove all');
+  assert.equal(h.get('project-delete-confirm').classList.contains('danger'), true);
+  h.get('project-delete-confirm').onclick();
+  await done;
+
+  assert.deepEqual(h.json('localProjects.map(p=>p.id)'), ['landing']);
+  assert.equal(h.run('activeProject'), 'landing');
+  assert.equal(h.run('state.items[0].text'), 'Landing');
+  assert.equal(h.get('project-remove-all').hidden, true);
+  assert.equal(stored.has(playerKey), false);
+  assert.equal(stored.has(libraryKey), false);
+  assert.equal(stored.has(h.run(`projectStorage(${JSON.stringify(createdId)})`)), false);
+  assert.equal(database.has(playerKey), false);
+  assert.equal(database.has(libraryKey), false);
+  assert.equal(h.sandbox.message, 'Removed 3 projects.');
+
+  // Reloading keeps only landing and keeps Remove all hidden.
+  const reloaded = harness({ data: starter(), stored, database }); await reloaded.ready;
+  assert.deepEqual(reloaded.json('localProjects.map(p=>p.id)'), ['landing']);
+  assert.equal(reloaded.get('project-remove-all').hidden, true);
+});
+
+test('remove all deletes non-landing projects from a shared Space while keeping landing', async t => {
+  const { createSpaceServer } = await import('../server/index.mjs');
+  const { once } = require('node:events');
+  const app = await createSpaceServer(); app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening');
+  const base = 'http://127.0.0.1:' + app.server.address().port;
+  const { spaceId } = app.store.createSpace(), spaceUrl = base + '/#space=' + spaceId;
+  const browsers = [];
+  t.after(async () => { for (const h of browsers) h.run('spaceClient.close()'); await app.close(); });
+  for (const [id, name] of [['landing', 'Landing'], ['player', 'Player'], ['library', 'Library']]) {
+    app.store.save(spaceId, id, { name, version: 0, layout: { version: 1, canvas: { width: 400, height: 300 }, items: [{ id: 'title', kind: 'label', x: 0, y: 0, w: 100, h: 30, text: name }] } });
+  }
+  const h = harness({ spaceUrl }); browsers.push(h); await h.ready;
+  h.run(spaceCode); await h.run('spaceClient.ready');
+  await h.run('switchProject("library")');
+  assert.equal(h.get('project-remove-all').hidden, false);
+
+  const done = h.get('project-remove-all').onclick();
+  await Promise.resolve(); await Promise.resolve();
+  h.get('project-delete-confirm').onclick();
+  h.get('project-delete-confirm').onclick();
+  await done;
+
+  assert.deepEqual(h.json('localProjects.map(p=>p.id)'), ['landing']);
+  assert.equal(h.run('activeProject'), 'landing');
+  assert.equal(h.get('project-remove-all').hidden, true);
+  assert.deepEqual(app.store.list(spaceId).filter(p => !p.deleted).map(p => p.id), ['landing']);
+});

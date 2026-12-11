@@ -1,3 +1,10 @@
+.project-pages-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 8px 10px}
+.project-pages-head h2{padding:0;margin:0}
+.project-remove-all{padding:0;border:0;background:transparent;color:#aaa3b3;font-size:11px;font-weight:500;line-height:1.2;text-decoration:none}
+.project-remove-all:hover{color:#ffafb8;text-decoration:underline;text-underline-offset:2px}
+.project-remove-all:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
+.project-remove-all:disabled{opacity:.4}
+.project-remove-all[hidden]{display:none}
 .project-new{width:100%;margin-bottom:6px}
 .space-controls{flex:none;padding:0 0 14px;margin-bottom:14px;border-bottom:1px solid #39353e}
 .space-controls p{font-size:11px;line-height:1.5;color:#aaa3b3;margin:0 0 8px}
